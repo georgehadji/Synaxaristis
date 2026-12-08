@@ -1,7 +1,9 @@
 cache/
-# scraped corpus and generated audio: reproducible with `python -m synax.scrape`
-data/
-out/
+# product: what the stages and experiments write, reproducible from the code
+stages/*/output/
+experiments/*/output/
+_archive/
 .ruff_cache/
 __pycache__/
 .pytest_cache/
+.env

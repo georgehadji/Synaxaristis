@@ -18,6 +18,7 @@ from synax.normalize import normalize, plain
 from synax.tts import PROVIDERS
 
 ROOT = Path(__file__).resolve().parent.parent
+COMPARE = ROOT / "experiments" / "tts-compare"
 FORMS = {"A": plain, "B": normalize}
 
 
@@ -36,8 +37,8 @@ def main():
     parser.add_argument("--forms", nargs="+", default=list(FORMS), choices=list(FORMS))
     parser.add_argument("--voice", help="name of a clip in cache/voices/ (without .wav) to "
                         "clone instead of each provider's default voice")
-    parser.add_argument("--samples", type=Path, default=ROOT / "tests" / "tts_samples")
-    parser.add_argument("--out", type=Path, default=ROOT / "out" / "tts-compare")
+    parser.add_argument("--samples", type=Path, default=COMPARE / "samples")
+    parser.add_argument("--out", type=Path, default=COMPARE / "output")
     args = parser.parse_args()
 
     results_file = args.out / "results.json"

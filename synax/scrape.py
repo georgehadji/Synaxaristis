@@ -21,7 +21,7 @@ from urllib3.util.retry import Retry
 BASE = "https://msoe.gr"
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "cache" / "html"
-OUT = ROOT / "data" / "el"
+OUT = ROOT / "stages" / "01_scrape" / "output" / "el"
 MARK = "✥"  # every saint entry on a day page starts with this sign
 SKIP_CLASSES = {"pager", "pagenavcounter"}
 TEXT_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote"}
