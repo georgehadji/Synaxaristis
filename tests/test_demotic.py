@@ -1,4 +1,4 @@
-from synax.demotic import LIMIT, MODEL, render
+from synax.demotic import LIMIT, MODEL, render, unknown_names
 
 BR = "  \n"  # a markdown hard line break, as the scraper writes verses
 SOURCE = f"""---
@@ -55,7 +55,13 @@ def test_render_stresses_a_capitalised_name_from_the_file_then_from_the_corpus()
 
 def test_render_flags_a_passage_that_shrank():
     _, flagged = render(SOURCE, lambda text: "Α.")
-    assert [ratio for ratio, _ in flagged] == [0.04]
+    assert [reason for reason, _ in flagged] == ["αναλογία μήκους 0.04"]
+
+
+def test_unknown_names_are_capitalised_words_the_source_does_not_have():
+    source = "Εις τούτον τον Αββάν Αχιλλάν επήγε ποτέ γέρων τις εκ Βεροίας."
+    result = "Σε αυτόν τον Αββά Αχιλά πήγε κάποτε ένας γέροντας από τη Βέροια. Τότε είπε."
+    assert unknown_names(source, result) == ["Αχιλά"]
 
 
 def test_render_flags_a_refusal_and_joins_paragraphs_the_model_adds():

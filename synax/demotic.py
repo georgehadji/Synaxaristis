@@ -15,7 +15,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from synax.normalize import accent_forms, monotonic, spoken
+from synax.normalize import accent_forms, monotonic, spoken, strip_accents
 from synax.runners.chunks import chunks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +25,10 @@ MODEL = "ilsp/llama-krikri-8b-instruct"
 LIMIT = 1200  # characters per request; the model drifts from the source on longer passages
 RATIO = (0.6, 1.6)  # rendered length / source length outside this means text was lost or invented
 REFUSAL = "Δεν μπορώ να βοηθήσω"  # the model answering as a chat assistant instead of rendering
+DIALYTIKA = str.maketrans("ϊϋ", "ιυ")
+# Stems of common church words whose stem changes with the case (Πατήρ / Πατρός / Πατέρας):
+# never names the model made up.
+IRREGULAR = {"πατερ", "πνευμ", "πνευματ", "μεγ", "μεγαλ"}
 
 SYSTEM = (
     "Είσαι φιλόλογος. Αποδίδεις εκκλησιαστικά κείμενα της καθαρεύουσας σε απλή, φυσική "
@@ -50,6 +54,19 @@ def krikri(text):
         return json.load(reply)["message"]["content"].strip()
 
 
+def unknown_names(source, result):
+    """Capitalised words inside a sentence of `result` whose stem no word of
+    `source` has: names the model misspelt or made up.
+    shortcut: the stem is the word minus its ending, so a name whose stem changes
+    with the case (Πατέρας / Πατρός) is flagged too; a lemmatizer would fix that."""
+    def stem(word):
+        bare = strip_accents(word).lower().translate(DIALYTIKA)
+        return re.sub(r"[αεηιουω]+[ςν]?$", "", bare) or bare
+    stems = {stem(word) for word in re.findall(r"[^\W\d_]+", source)} | IRREGULAR
+    names = re.findall(r"(?<=[α-ωά-ώ,] )[Α-ΩΆ-Ώ][α-ωά-ώϊϋΐΰ]{3,}", result)
+    return sorted({name for name in names if stem(name) not in stems})
+
+
 @functools.cache
 def corpus_accents():
     """Stress of every word in the corpus, for names a file writes only in capitals."""
@@ -58,7 +75,7 @@ def corpus_accents():
 
 def render(text, ask=krikri, accents={}):
     """One scraped file to its demotic version. Returns (text, flagged), where
-    flagged lists (ratio, start of the source passage) for every suspect passage.
+    flagged lists (reason, start of the source passage) for every suspect passage.
     `accents` is the fallback for names the file itself never writes with an accent."""
     _, front, body = text.split("---\n", 2)
     accents = accents | accent_forms(body)  # the file's own spelling of a name wins
@@ -71,8 +88,11 @@ def render(text, ask=krikri, accents={}):
             result = " ".join(" ".join(ask(chunk).split()) for chunk in chunks(source, limit))
             ratio = len(result) / len(source)
             if RATIO[0] <= ratio <= RATIO[1] and REFUSAL not in result:
-                return result
-        flagged.append((round(ratio, 2), source[:60]))
+                break
+        else:
+            flagged.append((f"αναλογία μήκους {ratio:.2f}", source[:60]))
+        if names := unknown_names(source, result):
+            flagged.append((f"όνομα που δεν υπάρχει στο πρωτότυπο: {', '.join(names)}", source[:60]))
         return result
 
     blocks = []
@@ -104,8 +124,8 @@ def render_day(day):
         target.write_text(text, "utf-8")
         if flagged:
             with open(OUT / "review.md", "a", encoding="utf-8") as review:
-                for ratio, start in flagged:
-                    review.write(f"- `el/{day}/{source.name}` αναλογία μήκους {ratio}: {start}…\n")
+                for reason, start in flagged:
+                    review.write(f"- `el/{day}/{source.name}` {reason}: {start}…\n")
         files += 1
         flags += len(flagged)
         print(f"  {source.name}: {len(text)} chars, {len(flagged)} flagged", flush=True)
