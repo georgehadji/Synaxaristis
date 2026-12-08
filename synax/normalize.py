@@ -142,8 +142,10 @@ def plain(text):
     return re.sub(r",$", ".", " ".join(lines))
 
 
-def normalize(text):
-    """Corpus text to TTS input: monotonic, numbers in words, abbreviations expanded."""
+def spoken(text):
+    """The words as they are said: monotonic, numbers in words, abbreviations
+    expanded, footnote markers gone. Keeps the markdown and line structure."""
+    text = re.sub(r"\s*\[\d+\]", "", text)  # footnote markers such as "[1]"
     text = _numbers(monotonic(text))
     for pattern, replacement in ABBREVIATIONS.items():
         text = re.sub(pattern, replacement, text)
@@ -151,5 +153,9 @@ def normalize(text):
     # ALL-CAPS names: lowercase so the model reads a word, not letters.
     # shortcut: capitals carry no accent, so the stress is left to the model;
     # a lexicon lookup (see the Polytone project) would restore it.
-    text = re.sub(rf"(?<!\w)[{UPPER}Ά-Ώ]{{2,}}(?!\w)", lambda m: m.group(0).capitalize(), text)
-    return plain(text)
+    return re.sub(rf"(?<!\w)[{UPPER}Ά-Ώ]{{2,}}(?!\w)", lambda m: m.group(0).capitalize(), text)
+
+
+def normalize(text):
+    """Corpus text to TTS input: `spoken`, flattened to one line of prose."""
+    return plain(spoken(text))

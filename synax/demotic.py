@@ -1,0 +1,118 @@
+"""Stage 02: render the katharevousa of the scraped corpus in demotic Greek,
+with the Krikri model running locally under Ollama.
+
+Usage (from the project root, with `ollama serve` running):
+    python -m synax.demotic --only min-ianouarios/ianouariou-17h
+    python -m synax.demotic                      # every day; skips files already done
+
+Reads stages/01_scrape/output/el, writes the same tree under stages/02_demotic/output/el.
+"""
+import argparse
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+from synax.normalize import spoken
+from synax.runners.chunks import chunks
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "stages" / "01_scrape" / "output" / "el"
+OUT = ROOT / "stages" / "02_demotic" / "output"
+MODEL = "ilsp/llama-krikri-8b-instruct"
+LIMIT = 1200  # characters per request; the model drifts from the source on longer passages
+RATIO = (0.6, 1.6)  # rendered length / source length outside this means text was lost or invented
+
+SYSTEM = (
+    "Είσαι φιλόλογος. Αποδίδεις εκκλησιαστικά κείμενα της καθαρεύουσας σε απλή, φυσική "
+    "νεοελληνική δημοτική.\n"
+    "- Κρατάς όλο το νόημα και όλες τις λεπτομέρειες, πρόταση προς πρόταση. Δεν προσθέτεις, "
+    "δεν παραλείπεις και δεν σχολιάζεις τίποτα.\n"
+    "- Τα ονόματα προσώπων και τόπων και οι εκκλησιαστικοί όροι (Όσιος, Άγιος, Αββάς, Σκήτη, "
+    "Μάρτυρας) μένουν όπως είναι.\n"
+    "- Τα λόγια της Αγίας Γραφής που βρίσκονται σε εισαγωγικά και ακολουθούνται από παραπομπή "
+    "σε παρένθεση τα αφήνεις αμετάβλητα.\n"
+    "- Γράφεις σε μονοτονικό. Απαντάς μόνο με το αποδοσμένο κείμενο."
+)
+
+
+def krikri(text):
+    body = json.dumps({
+        "model": MODEL, "stream": False, "options": {"temperature": 0, "num_ctx": 8192},
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}],
+    }).encode()
+    request = urllib.request.Request("http://localhost:11434/api/chat", body,
+                                     {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=900) as reply:
+        return json.load(reply)["message"]["content"].strip()
+
+
+def render(text, ask=krikri):
+    """One scraped file to its demotic version. Returns (text, flagged), where
+    flagged lists (ratio, start of the source passage) for every suspect passage."""
+    _, front, body = text.split("---\n", 2)
+    flagged = []
+
+    def passage(source):
+        source = spoken(source)
+        result = " ".join(ask(chunk) for chunk in chunks(source, LIMIT))
+        ratio = len(result) / len(source)
+        if not RATIO[0] <= ratio <= RATIO[1]:
+            flagged.append((round(ratio, 2), source[:60]))
+        return result
+
+    blocks = []
+    in_head = True  # the title and its verses, before the first section heading
+    for block in body.strip().split("\n\n"):
+        if block.startswith("##"):  # section heading: ΣΥΝΑΞΑΡΙΟΝ, ΛΟΓΟΣ, ΣΗΜΕΙΩΣΙΣ
+            in_head = False
+        elif block.startswith("# "):
+            block = "# " + passage(block[2:])
+        elif not (in_head and "  \n" in block):  # the iambic verses stay as they are
+            block = passage(block)
+        blocks.append(block)
+    return f'---\n{front}demotic: "{MODEL}"\n---\n\n' + "\n\n".join(blocks) + "\n", flagged
+
+
+def render_day(day):
+    """Render every file of one day that is not done yet. Returns (files, flagged passages)."""
+    files = flags = 0
+    for source in sorted((SOURCE / day).glob("*.md")):
+        target = OUT / "el" / day / source.name
+        if target.exists():
+            continue
+        text, flagged = render(source.read_text("utf-8"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, "utf-8")
+        if flagged:
+            with open(OUT / "review.md", "a", encoding="utf-8") as review:
+                for ratio, start in flagged:
+                    review.write(f"- `el/{day}/{source.name}` αναλογία μήκους {ratio}: {start}…\n")
+        files += 1
+        flags += len(flagged)
+        print(f"  {source.name}: {len(text)} chars, {len(flagged)} flagged", flush=True)
+    return files, flags
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--only", help="one day, e.g. min-ianouarios/ianouariou-17h")
+    args = parser.parse_args()
+    days = [args.only.strip("/")] if args.only else sorted(
+        path.relative_to(SOURCE).as_posix() for path in SOURCE.glob("*/*") if path.is_dir())
+    failed = []
+    for n, day in enumerate(days, 1):
+        try:
+            files, flags = render_day(day)
+        except Exception as error:  # one bad day must not stop a multi-day run
+            failed.append(day)
+            print(f"[{n}/{len(days)}] FAILED {day}: {error}", flush=True)
+            continue
+        print(f"[{n}/{len(days)}] {day}: {files} files, {flags} flagged", flush=True)
+    print(f"done: {len(days) - len(failed)} days, {len(failed)} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
