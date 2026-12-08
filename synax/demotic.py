@@ -9,11 +9,12 @@ Reads stages/01_scrape/output/el, writes the same tree under stages/02_demotic/o
 """
 import argparse
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
 
-from synax.normalize import spoken
+from synax.normalize import monotonic, spoken
 from synax.runners.chunks import chunks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +23,7 @@ OUT = ROOT / "stages" / "02_demotic" / "output"
 MODEL = "ilsp/llama-krikri-8b-instruct"
 LIMIT = 1200  # characters per request; the model drifts from the source on longer passages
 RATIO = (0.6, 1.6)  # rendered length / source length outside this means text was lost or invented
+REFUSAL = "Δεν μπορώ να βοηθήσω"  # the model answering as a chat assistant instead of rendering
 
 SYSTEM = (
     "Είσαι φιλόλογος. Αποδίδεις εκκλησιαστικά κείμενα της καθαρεύουσας σε απλή, φυσική "
@@ -55,15 +57,21 @@ def render(text, ask=krikri):
 
     def passage(source):
         source = spoken(source)
-        result = " ".join(ask(chunk) for chunk in chunks(source, LIMIT))
-        ratio = len(result) / len(source)
-        if not RATIO[0] <= ratio <= RATIO[1]:
-            flagged.append((round(ratio, 2), source[:60]))
+        for limit in (LIMIT, LIMIT // 3):  # a suspect result is tried once more in smaller pieces
+            # split() also undoes paragraph breaks the model adds, which would shift the structure
+            result = " ".join(" ".join(ask(chunk).split()) for chunk in chunks(source, limit))
+            ratio = len(result) / len(source)
+            if RATIO[0] <= ratio <= RATIO[1] and REFUSAL not in result:
+                return result
+        flagged.append((round(ratio, 2), source[:60]))
         return result
 
     blocks = []
     in_head = True  # the title and its verses, before the first section heading
     for block in body.strip().split("\n\n"):
+        # footnotes ("Ὑποσημειώσεις", then "[1] Βλέπε ...") are not read aloud
+        if monotonic(block).strip() == "Υποσημειώσεις" or re.match(r"\[\d+\]", block):
+            continue
         if block.startswith("##"):  # section heading: ΣΥΝΑΞΑΡΙΟΝ, ΛΟΓΟΣ, ΣΗΜΕΙΩΣΙΣ
             in_head = False
         elif block.startswith("# "):

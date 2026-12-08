@@ -13,6 +13,10 @@ order: 2
 ## ΣΥΝΑΞΑΡΙΟΝ
 
 Οὗτος ἦτο ἀναχωρητὴς [1] ἐν ἔτει σνα’ (251).
+
+Ὑποσημειώσεις
+
+[1] Βλέπε «Εὐεργετινός», σελ. 146.
 """
 
 
@@ -45,6 +49,12 @@ demotic: "{MODEL}"
 def test_render_flags_a_passage_that_shrank():
     _, flagged = render(SOURCE, lambda text: "Α.")
     assert [ratio for ratio, _ in flagged] == [0.05, 0.04]
+
+
+def test_render_flags_a_refusal_and_joins_paragraphs_the_model_adds():
+    text, flagged = render(SOURCE, lambda text: "Δεν μπορώ να βοηθήσω\n\nμε αυτό που ζητάτε εδώ τώρα.")
+    assert len(flagged) == 2
+    assert text.count("\n\n") == SOURCE.count("\n\n") - 2  # only the two footnote blocks are gone
 
 
 def test_render_splits_a_long_paragraph():
