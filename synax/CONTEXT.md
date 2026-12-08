@@ -5,7 +5,7 @@
 | Αρχείο | Δουλειά | Διαβάζει | Γράφει |
 |---|---|---|---|
 | `scrape.py` | στάδιο 01 | msoe.gr, `cache/html` | `stages/01_scrape/output/el/` |
-| `demotic.py` | στάδιο 02 | `stages/01_scrape/output/el/`, Ollama στο `localhost:11434` | `stages/02_demotic/output/` |
+| `demotic.py` | στάδιο 02 | `stages/01_scrape/output/el/`, Gemini API (κλειδί στο `.env`) ή Ollama στο `localhost:11434` | `stages/02_demotic/output/` |
 | `normalize.py` | κείμενο σε μορφή που διαβάζει μοντέλο φωνής | συμβολοσειρά | συμβολοσειρά |
 | `tts.py` | ένα `synthesize(text, voice, out_path)` ανά μοντέλο, στο `PROVIDERS` | `cache/voices`, `cache/f5-greek` | ένα `.wav` |
 | `tts_compare.py` | η δοκιμή σύγκρισης | `experiments/tts-compare/samples/` | `experiments/tts-compare/output/` |

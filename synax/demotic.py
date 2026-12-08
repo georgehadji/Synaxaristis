@@ -1,17 +1,22 @@
 """Stage 02: render the katharevousa of the scraped corpus in demotic Greek,
-with the Krikri model running locally under Ollama.
+with Gemini Flash (needs GEMINI_API_KEY in .env) or, with --model, the Krikri
+model running locally under Ollama.
 
-Usage (from the project root, with `ollama serve` running):
+Usage (from the project root):
     python -m synax.demotic --only min-ianouarios/ianouariou-17h
     python -m synax.demotic                      # every day; skips files already done
+    python -m synax.demotic --model ilsp/llama-krikri-8b-instruct   # with `ollama serve` running
 
 Reads stages/01_scrape/output/el, writes the same tree under stages/02_demotic/output/el.
 """
 import argparse
 import functools
 import json
+import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,7 +26,8 @@ from synax.runners.chunks import chunks
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "stages" / "01_scrape" / "output" / "el"
 OUT = ROOT / "stages" / "02_demotic" / "output"
-MODEL = "ilsp/llama-krikri-8b-instruct"
+MODEL = "gemini-3.8-flash"  # the default: faithful on the test samples, free tier of the Gemini API
+KRIKRI = "ilsp/llama-krikri-8b-instruct"  # local under Ollama, no limits, but it alters and invents
 LIMIT = 1200  # characters per request; the model drifts from the source on longer passages
 RATIO = (0.6, 1.6)  # rendered length / source length outside this means text was lost or invented
 REFUSAL = "Δεν μπορώ να βοηθήσω"  # the model answering as a chat assistant instead of rendering
@@ -43,9 +49,40 @@ SYSTEM = (
 )
 
 
+def _key():
+    """GEMINI_API_KEY from the environment or from .env in the project root."""
+    if "GEMINI_API_KEY" in os.environ:
+        return os.environ["GEMINI_API_KEY"]
+    for line in (ROOT / ".env").read_text("utf-8-sig").splitlines():
+        if line.startswith("GEMINI_API_KEY="):
+            return line.split("=", 1)[1].strip().strip('"')
+    raise SystemExit("GEMINI_API_KEY is not set: put it in .env in the project root")
+
+
+def gemini(text):
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {"temperature": 0},
+    }).encode()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    for attempt in range(6):
+        # the key goes in a header, never in the URL, so it cannot end up in a log
+        request = urllib.request.Request(
+            url, body, {"Content-Type": "application/json", "x-goog-api-key": _key()})
+        try:
+            with urllib.request.urlopen(request, timeout=300) as reply:
+                parts = json.load(reply)["candidates"][0]["content"]["parts"]
+            return "".join(part.get("text", "") for part in parts).strip()
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 503) or attempt == 5:  # overload and rate limits pass
+                raise
+            time.sleep(30 * (attempt + 1))
+
+
 def krikri(text):
     body = json.dumps({
-        "model": MODEL, "stream": False, "options": {"temperature": 0, "num_ctx": 8192},
+        "model": KRIKRI, "stream": False, "options": {"temperature": 0, "num_ctx": 8192},
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}],
     }).encode()
     request = urllib.request.Request("http://localhost:11434/api/chat", body,
@@ -73,10 +110,14 @@ def corpus_accents():
     return accent_forms("\n".join(path.read_text("utf-8") for path in SOURCE.rglob("*.md")))
 
 
-def render(text, ask=krikri, accents={}):
+MODELS = {MODEL: gemini, KRIKRI: krikri}
+
+
+def render(text, ask=None, accents={}, model=MODEL):
     """One scraped file to its demotic version. Returns (text, flagged), where
     flagged lists (reason, start of the source passage) for every suspect passage.
     `accents` is the fallback for names the file itself never writes with an accent."""
+    ask = ask or MODELS[model]
     _, front, body = text.split("---\n", 2)
     accents = accents | accent_forms(body)  # the file's own spelling of a name wins
     flagged = []
@@ -109,17 +150,17 @@ def render(text, ask=krikri, accents={}):
         elif not (in_head and "  \n" in block):  # the iambic verses stay as they are
             block = passage(block)
         blocks.append(block)
-    return f'---\n{front}demotic: "{MODEL}"\n---\n\n' + "\n\n".join(blocks) + "\n", flagged
+    return f'---\n{front}demotic: "{model}"\n---\n\n' + "\n\n".join(blocks) + "\n", flagged
 
 
-def render_day(day):
+def render_day(day, model=MODEL):
     """Render every file of one day that is not done yet. Returns (files, flagged passages)."""
     files = flags = 0
     for source in sorted((SOURCE / day).glob("*.md")):
         target = OUT / "el" / day / source.name
         if target.exists():
             continue
-        text, flagged = render(source.read_text("utf-8"), accents=corpus_accents())
+        text, flagged = render(source.read_text("utf-8"), accents=corpus_accents(), model=model)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, "utf-8")
         if flagged:
@@ -136,13 +177,14 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--only", help="one day, e.g. min-ianouarios/ianouariou-17h")
+    parser.add_argument("--model", choices=MODELS, default=MODEL)
     args = parser.parse_args()
     days = [args.only.strip("/")] if args.only else sorted(
         path.relative_to(SOURCE).as_posix() for path in SOURCE.glob("*/*") if path.is_dir())
     failed = []
     for n, day in enumerate(days, 1):
         try:
-            files, flags = render_day(day)
+            files, flags = render_day(day, args.model)
         except Exception as error:  # one bad day must not stop a multi-day run
             failed.append(day)
             print(f"[{n}/{len(days)}] FAILED {day}: {error}", flush=True)
