@@ -34,7 +34,7 @@ order: 2
 demotic: "{MODEL}"
 ---
 
-# <Τη αυτή ημέρα μνήμη του Οσίου Αχιλλα.>
+# Τη αυτή ημέρα μνήμη του Οσίου Αχιλλα.
 
 Ὅπλοις Ἀχιλλεὺς τὰς κάτω πόλεις ἕλεν,{BR}Πόνοις Ἀχιλλᾶς τὴν ἄνω πόλιν ἕλε.
 
@@ -43,17 +43,24 @@ demotic: "{MODEL}"
 <Ούτος ήτο αναχωρητής εν έτει διακόσια πενήντα ένα.>
 """
     assert flagged == []
-    assert len(seen) == 2  # the heading and the verses never reach the model
+    assert len(seen) == 1  # only the paragraph reaches the model
+
+
+def test_render_stresses_a_capitalised_name_from_the_file_then_from_the_corpus():
+    source = SOURCE.replace("ΑΧΙΛΛΑ.", "ΑΧΙΛΛΑΣ καὶ ΗΣΑΪΑΣ.")
+    assert "Οσίου Αχιλλάς και Ησαϊας." in render(source, lambda text: text)[0]
+    text, _ = render(source, lambda text: text, {"ΗΣΑΪΑΣ": "Ησαΐας", "ΑΧΙΛΛΑΣ": "αχίλλας"})
+    assert "Οσίου Αχιλλάς και Ησαΐας." in text  # the file's own spelling wins
 
 
 def test_render_flags_a_passage_that_shrank():
     _, flagged = render(SOURCE, lambda text: "Α.")
-    assert [ratio for ratio, _ in flagged] == [0.05, 0.04]
+    assert [ratio for ratio, _ in flagged] == [0.04]
 
 
 def test_render_flags_a_refusal_and_joins_paragraphs_the_model_adds():
     text, flagged = render(SOURCE, lambda text: "Δεν μπορώ να βοηθήσω\n\nμε αυτό που ζητάτε εδώ τώρα.")
-    assert len(flagged) == 2
+    assert len(flagged) == 1
     assert text.count("\n\n") == SOURCE.count("\n\n") - 2  # only the two footnote blocks are gone
 
 

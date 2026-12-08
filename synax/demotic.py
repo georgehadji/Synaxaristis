@@ -8,13 +8,14 @@ Usage (from the project root, with `ollama serve` running):
 Reads stages/01_scrape/output/el, writes the same tree under stages/02_demotic/output/el.
 """
 import argparse
+import functools
 import json
 import re
 import sys
 import urllib.request
 from pathlib import Path
 
-from synax.normalize import monotonic, spoken
+from synax.normalize import accent_forms, monotonic, spoken
 from synax.runners.chunks import chunks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,14 +50,22 @@ def krikri(text):
         return json.load(reply)["message"]["content"].strip()
 
 
-def render(text, ask=krikri):
+@functools.cache
+def corpus_accents():
+    """Stress of every word in the corpus, for names a file writes only in capitals."""
+    return accent_forms("\n".join(path.read_text("utf-8") for path in SOURCE.rglob("*.md")))
+
+
+def render(text, ask=krikri, accents={}):
     """One scraped file to its demotic version. Returns (text, flagged), where
-    flagged lists (ratio, start of the source passage) for every suspect passage."""
+    flagged lists (ratio, start of the source passage) for every suspect passage.
+    `accents` is the fallback for names the file itself never writes with an accent."""
     _, front, body = text.split("---\n", 2)
+    accents = accents | accent_forms(body)  # the file's own spelling of a name wins
     flagged = []
 
     def passage(source):
-        source = spoken(source)
+        source = spoken(source, accents)
         for limit in (LIMIT, LIMIT // 3):  # a suspect result is tried once more in smaller pieces
             # split() also undoes paragraph breaks the model adds, which would shift the structure
             result = " ".join(" ".join(ask(chunk).split()) for chunk in chunks(source, limit))
@@ -75,7 +84,8 @@ def render(text, ask=krikri):
         if block.startswith("##"):  # section heading: ΣΥΝΑΞΑΡΙΟΝ, ΛΟΓΟΣ, ΣΗΜΕΙΩΣΙΣ
             in_head = False
         elif block.startswith("# "):
-            block = "# " + passage(block[2:])
+            # not rendered: on a line this short the model invents text and changes the name
+            block = "# " + spoken(block[2:], accents)
         elif not (in_head and "  \n" in block):  # the iambic verses stay as they are
             block = passage(block)
         blocks.append(block)
@@ -89,7 +99,7 @@ def render_day(day):
         target = OUT / "el" / day / source.name
         if target.exists():
             continue
-        text, flagged = render(source.read_text("utf-8"))
+        text, flagged = render(source.read_text("utf-8"), accents=corpus_accents())
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, "utf-8")
         if flagged:

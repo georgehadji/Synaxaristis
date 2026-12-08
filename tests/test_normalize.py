@@ -1,6 +1,7 @@
 import pytest
 
-from synax.normalize import greek_numeral, monotonic, normalize, plain, spell
+from synax.normalize import (accent_forms, greek_numeral, monotonic, normalize, plain, spell,
+                             spoken)
 
 
 def test_monotonic_drops_breathings_and_unaccents_monosyllables():
@@ -46,3 +47,9 @@ def test_normalize(source, spoken):
 def test_plain_joins_verse_lines_with_pauses():
     assert plain("# Τίτλος.\n\nΓεώργιος γεωργήσας  \nΞένον στάχυν") == \
         "Τίτλος. Γεώργιος γεωργήσας, Ξένον στάχυν."
+
+
+def test_spoken_stresses_capitalised_names_it_is_given():
+    accents = accent_forms("Ὁ Ἀχιλλᾶς καὶ οἱ μάρτυρες, ὁ Ἀχιλλᾶς.")
+    assert accents["ΑΧΙΛΛΑΣ"] == "Αχιλλάς"
+    assert spoken("ΑΧΙΛΛΑΣ καὶ ΜΑΡΤΥΡΕΣ καὶ ΑΓΝΩΣΤΟΣ.", accents) == "Αχιλλάς και Μάρτυρες και Αγνωστος."

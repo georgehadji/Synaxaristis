@@ -5,6 +5,7 @@ docs/plans/tts-comparison.md); extend rule by rule when the full corpus is read.
 """
 import re
 import unicodedata
+from collections import Counter
 
 ACUTE = "́"
 TO_ACUTE = {"̀", "͂"}  # grave, perispomeni
@@ -142,18 +143,34 @@ def plain(text):
     return re.sub(r",$", ".", " ".join(lines))
 
 
-def spoken(text):
+def accent_forms(text):
+    """Where each word is stressed: the word without accents, in capitals, to its
+    most common accented spelling in `text`. Feeds `spoken`."""
+    seen = {}
+    # count first, convert each distinct word once: the whole corpus goes through here
+    words = Counter(re.findall(r"[^\W\d_]{2,}", unicodedata.normalize("NFC", text)))
+    for word, count in words.items():
+        word = monotonic(word)
+        if not word.isupper():
+            seen.setdefault(strip_accents(word).upper(), Counter())[word] += count
+    return {bare: forms.most_common(1)[0][0] for bare, forms in seen.items()}
+
+
+def spoken(text, accents={}):
     """The words as they are said: monotonic, numbers in words, abbreviations
-    expanded, footnote markers gone. Keeps the markdown and line structure."""
+    expanded, footnote markers gone. Keeps the markdown and line structure.
+    `accents` (from `accent_forms`) gives ALL-CAPS names their stress back."""
     text = re.sub(r"\s*\[\d+\]", "", text)  # footnote markers such as "[1]"
     text = _numbers(monotonic(text))
     for pattern, replacement in ABBREVIATIONS.items():
         text = re.sub(pattern, replacement, text)
     text = re.sub(r"[··]", ",", text)  # ano teleia: a pause, not a full stop
-    # ALL-CAPS names: lowercase so the model reads a word, not letters.
-    # shortcut: capitals carry no accent, so the stress is left to the model;
-    # a lexicon lookup (see the Polytone project) would restore it.
-    return re.sub(rf"(?<!\w)[{UPPER}Ά-Ώ]{{2,}}(?!\w)", lambda m: m.group(0).capitalize(), text)
+    # ALL-CAPS names: lowercase so the model reads a word, not letters. Capitals
+    # carry no accent; a name `accents` does not know keeps none.
+    def name(match):
+        word = accents.get(match.group(0)) or match.group(0).lower()
+        return word[0].upper() + word[1:]
+    return re.sub(rf"(?<!\w)[{UPPER}Ά-ΏΪΫ]{{2,}}(?!\w)", name, text)
 
 
 def normalize(text):
