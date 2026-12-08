@@ -76,3 +76,12 @@ def test_render_splits_a_long_paragraph():
     calls = []
     render(source, lambda text: calls.append(text) or text)
     assert len(calls) > 1 and all(len(call) <= LIMIT for call in calls)
+
+
+def test_cached_asks_the_model_once_per_passage(tmp_path, monkeypatch):
+    import synax.demotic as demotic
+    monkeypatch.setattr(demotic, "ROOT", tmp_path)
+    calls = []
+    ask = demotic.cached(lambda text: calls.append(text) or text.upper(), "some/model")
+    assert [ask("α"), ask("α"), ask("β")] == ["Α", "Α", "Β"]
+    assert calls == ["α", "β"]

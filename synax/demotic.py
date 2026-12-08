@@ -11,6 +11,7 @@ Reads stages/01_scrape/output/el, writes the same tree under stages/02_demotic/o
 """
 import argparse
 import functools
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,8 @@ from synax.runners.chunks import chunks
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "stages" / "01_scrape" / "output" / "el"
 OUT = ROOT / "stages" / "02_demotic" / "output"
-MODEL = "gemini-3.8-flash"  # the default: faithful on the test samples, free tier of the Gemini API
+MODEL = "gemini-3.1-flash-lite"  # the default: free tier of the Gemini API, two seconds a request
+BEST = "gemini-3.8-flash"  # the most faithful on the test samples, but 20 free requests a day
 KRIKRI = "ilsp/llama-krikri-8b-instruct"  # local under Ollama, no limits, but it alters and invents
 LIMIT = 1200  # characters per request; the model drifts from the source on longer passages
 RATIO = (0.6, 1.6)  # rendered length / source length outside this means text was lost or invented
@@ -43,8 +45,11 @@ SYSTEM = (
     "δεν παραλείπεις και δεν σχολιάζεις τίποτα.\n"
     "- Τα ονόματα προσώπων και τόπων και οι εκκλησιαστικοί όροι (Όσιος, Άγιος, Αββάς, Σκήτη, "
     "Μάρτυρας) μένουν όπως είναι.\n"
-    "- Τα λόγια της Αγίας Γραφής που βρίσκονται σε εισαγωγικά και ακολουθούνται από παραπομπή "
-    "σε παρένθεση τα αφήνεις αμετάβλητα.\n"
+    "- Δεν προσθέτεις τίτλους ή προσδιορισμούς (Όσιος, Άγιος, Μέγας) που δεν έχει το κείμενο και "
+    "δεν αφαιρείς όσους έχει.\n"
+    "- Αμετάβλητο αφήνεις μόνο ένα χωρίο της Αγίας Γραφής, δηλαδή λόγια σε εισαγωγικά που "
+    "ακολουθούνται αμέσως από παραπομπή σε παρένθεση, όπως (Ματθαίου δεκαεννέα, είκοσι ένα). "
+    "Όλα τα άλλα λόγια σε εισαγωγικά, όπως οι διάλογοι, τα αποδίδεις κανονικά στη δημοτική.\n"
     "- Γράφεις σε μονοτονικό. Απαντάς μόνο με το αποδοσμένο κείμενο."
 )
 
@@ -59,13 +64,13 @@ def _key():
     raise SystemExit("GEMINI_API_KEY is not set: put it in .env in the project root")
 
 
-def gemini(text):
+def gemini(text, model=MODEL):
     body = json.dumps({
         "systemInstruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"role": "user", "parts": [{"text": text}]}],
         "generationConfig": {"temperature": 0},
     }).encode()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     for attempt in range(6):
         # the key goes in a header, never in the URL, so it cannot end up in a log
         request = urllib.request.Request(
@@ -75,9 +80,12 @@ def gemini(text):
                 parts = json.load(reply)["candidates"][0]["content"]["parts"]
             return "".join(part.get("text", "") for part in parts).strip()
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 503) or attempt == 5:  # overload and rate limits pass
-                raise
-            time.sleep(30 * (attempt + 1))
+            message = error.read().decode("utf-8", "replace")
+            daily = "per day" in message  # waiting does not help: the quota returns tomorrow
+            if error.code not in (429, 500, 503) or daily or attempt == 5:
+                quota = re.search(r"Quota exceeded for metric: \S+ limit: \d+", message)
+                raise RuntimeError(f"HTTP {error.code}: {quota.group(0) if quota else message[:200]}")
+            time.sleep(30 * (attempt + 1))  # overload and per-minute limits pass
 
 
 def krikri(text):
@@ -110,14 +118,28 @@ def corpus_accents():
     return accent_forms("\n".join(path.read_text("utf-8") for path in SOURCE.rglob("*.md")))
 
 
-MODELS = {MODEL: gemini, KRIKRI: krikri}
+MODELS = {MODEL: gemini, BEST: functools.partial(gemini, model=BEST), KRIKRI: krikri}
+
+
+def cached(ask, model):
+    """`ask`, keeping every answer in cache/demotic/: a run that stops at a daily
+    quota loses nothing, and the next run continues where it stopped."""
+    def asked(text):
+        name = hashlib.sha1((SYSTEM + text).encode()).hexdigest()
+        path = ROOT / "cache" / "demotic" / model.replace("/", "_") / f"{name}.txt"
+        if not path.exists():
+            answer = ask(text)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(answer, "utf-8")
+        return path.read_text("utf-8")
+    return asked
 
 
 def render(text, ask=None, accents={}, model=MODEL):
     """One scraped file to its demotic version. Returns (text, flagged), where
     flagged lists (reason, start of the source passage) for every suspect passage.
     `accents` is the fallback for names the file itself never writes with an accent."""
-    ask = ask or MODELS[model]
+    ask = ask or cached(MODELS[model], model)
     _, front, body = text.split("---\n", 2)
     accents = accents | accent_forms(body)  # the file's own spelling of a name wins
     flagged = []
