@@ -132,6 +132,8 @@ def _numbers(text):
     # "Βιβλίον Δ’": capitals only, because lowercase letters with an apostrophe
     # are usually elided words ("ὑπ’" would read as 480)
     text = re.sub(rf"(?<!\w)([{UPPER}]+){SIGN}(?!\w)", capital, text)
+    # "17η Ιανουαρίου": a day written with digits, as a model that renders the text may write it
+    text = re.sub(r"(\d+)[ηή](?!\w)", day, text)
     text = re.sub(r"(\d+)\s*[-–]\s*(\d+)", r"\1 έως \2", text)
     return re.sub(r"\d+", lambda m: spell(int(m.group(0))), text)
 

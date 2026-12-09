@@ -53,3 +53,7 @@ def test_spoken_stresses_capitalised_names_it_is_given():
     accents = accent_forms("Ὁ Ἀχιλλᾶς καὶ οἱ μάρτυρες, ὁ Ἀχιλλᾶς.")
     assert accents["ΑΧΙΛΛΑΣ"] == "Αχιλλάς"
     assert spoken("ΑΧΙΛΛΑΣ καὶ ΜΑΡΤΥΡΕΣ καὶ ΑΓΝΩΣΤΟΣ.", accents) == "Αχιλλάς και Μάρτυρες και Αγνωστος."
+
+
+def test_a_day_written_with_digits_is_read_as_an_ordinal():
+    assert normalize("κατά την παρούσα 17η Ιανουαρίου.") == "κατά την παρούσα δεκάτη εβδόμη Ιανουαρίου."

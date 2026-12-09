@@ -8,6 +8,7 @@
 | `demotic.py` | στάδιο 02 | `stages/01_scrape/output/el/`, Gemini API (κλειδί στο `.env`) ή Ollama στο `localhost:11434` | `stages/02_demotic/output/` |
 | `normalize.py` | κείμενο σε μορφή που διαβάζει μοντέλο φωνής | συμβολοσειρά | συμβολοσειρά |
 | `tts.py` | ένα `synthesize(text, voice, out_path)` ανά μοντέλο, στο `PROVIDERS` | `cache/voices`, `cache/f5-greek` | ένα `.wav` |
+| `speak.py` | στάδιο 03: το κείμενο που διαβάζεται και η κλήση του OmniVoice ανά ημέρα | `stages/02_demotic/output/` | `stages/03_tts/output/` |
 | `tts_compare.py` | η δοκιμή σύγκρισης | `experiments/tts-compare/samples/` | `experiments/tts-compare/output/` |
 | `runners/` | scripts που τρέχουν με `uv run` σε δικό τους περιβάλλον | ορίσματα γραμμής εντολών | ένα `.wav` |
 
